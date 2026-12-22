@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Himawari 3D Bouquet</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #050508;
+      color: #f3f4f6;
+      font-family: "Courier New", Courier, monospace;
+      overflow: hidden;
+      height: 100vh;
+    }
+    .bar {
+      position: fixed;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: center;
+      z-index: 10;
+      background: rgba(12, 12, 18, 0.86);
+      border: 1px solid #323246;
+      padding: 6px 12px;
+      border-radius: 999px;
+      backdrop-filter: blur(8px);
+    }
+    input, button {
+      background: #181824;
+      color: #fff;
+      border: 1px solid #3e3e56;
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-family: inherit;
+      font-size: 12px;
+      outline: none;
+    }
+    button { cursor: pointer; }
+    button:hover { background: #2a2a3f; }
+    button.rec { background: #b91c1c; border-color: #fca5a5; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <input id="nameInput" type="text" value="HIMAWARI" maxlength="20" />
+    <button id="applyBtn">Apply</button>
+    <button id="toggleBtn">Pause</button>
+    <button id="recBtn">Record Video</button>
+  </div>
+
+  <canvas id="c"></canvas>
+
+  <script>
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    const nameInput = document.getElementById('nameInput');
+    const applyBtn = document.getElementById('applyBtn');
+    const toggleBtn = document.getElementById('toggleBtn');
+    const recBtn = document.getElementById('recBtn');
+
+    const WORLD_W = 1600;
+    const WORLD_H = 1040;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    const worldCanvas = document.createElement('canvas');
+    worldCanvas.width = WORLD_W;
+    worldCanvas.height = WORLD_H;
+    const wctx = worldCanvas.getContext('2d');
+
+    let W = 0, H = 0;
+    let activeName = 'HIMAWARI';
+    let isPlaying = true;
+    let t = 0;
+
+    function resize() {
+      W = window.innerWidth;
+      H = window.innerHeight;
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    const FLOWERS = [
+      { type: 'rose',      x: 330,  y: 325, stemBotX: 735, stemBotY: 675, scale: 1.00, phase: 0.0 },
+      { type: 'tulip',     x: 515,  y: 265, stemBotX: 765, stemBotY: 685, scale: 0.98, phase: 1.0 },
+      { type: 'sunflower', x: 705,  y: 230, stemBotX: 795, stemBotY: 695, scale: 1.02, phase: 2.0 },
+      { type: 'rose',      x: 905,  y: 235, stemBotX: 815, stemBotY: 695, scale: 1.00, phase: 3.0 },
+      { type: 'tulip',     x: 1095, y: 275, stemBotX: 840, stemBotY: 685, scale: 0.98, phase: 4.0 },
+      { type: 'sunflower', x: 1275, y: 335, stemBotX: 865, stemBotY: 675, scale: 1.02, phase: 5.0 }
+    ];
+
+    function easeInOut(u) {
+      return u * u * (3 - 2 * u);
+    }
+
+    // Stamp repeating name text clipped strictly to the current path on g
+    function fillClippedName(g, pathFn, bounds, opts) {
+      const {
+        word,
+        fontSize,
+        color,
+        bgGrad,
+        angle = 0,
+        alpha = 0.95,
+        stepY = fontSize * 1.15
+      } = opts;
+
+      g.save();
+      pathFn(g);
+      if (bgGrad) {
+        g.fillStyle = bgGrad(g);
+        g.fill();
+      }
+      g.clip();
+
+      g.translate(bounds.cx, bounds.cy);
+      g.rotate(angle);
+      g.globalAlpha = alpha;
+      g.fillStyle = color;
+      g.font = `bold ${fontSize}px "Courier New", monospace`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+
+      const token = word + ' ';
+      const line = token.repeat(Math.ceil((bounds.w * 2.4) / Math.max(40, token.length * fontSize * 0.62)));
+      for (let y = -bounds.h * 1.4; y <= bounds.h * 1.4; y += stepY) {
+        const shift = (Math.floor(y / stepY) % 2 === 0 ? -1 : 1) * (fontSize * 1.6);
+        g.fillText(line, shift, y);
+      }
+      g.restore();
+    }
+
+    function drawCompleteStem(g, f, sway, word) {
+      const startX = f.x + sway * 0.35;
+      const startY = f.y + 42 * f.scale;
+      const ctrlX = (startX + f.stemBotX) * 0.5 + sway * 0.9;
+      const ctrlY = (startY + f.stemBotY) * 0.5 + 35;
+
+      // Shaded green stem base
+      g.save();
+      g.strokeStyle = '#14532d';
+      g.lineWidth = 18 * f.scale;
+      g.lineCap = 'round';
+      g.beginPath();
+      g.moveTo(startX, startY);
+      g.quadraticCurveTo(ctrlX, ctrlY, f.stemBotX, f.stemBotY);
+      g.stroke();
+
+      g.strokeStyle = '#22c55e';
+      g.lineWidth = 10 * f.scale;
+      g.beginPath();
+      g.moveTo(startX, startY);
+      g.quadraticCurveTo(ctrlX, ctrlY, f.stemBotX, f.stemBotY);
+      g.stroke();
+
+      // Tiny HIMAWARI along the entire stem
+      const samples = 38;
+      g.font = 'bold 5.2px "Courier New", monospace';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillStyle = '#dcfce7';
+
+      for (let i = 0; i <= samples; i++) {
+        const u = i / samples;
+        const inv = 1 - u;
+        const x = inv * inv * startX + 2 * inv * u * ctrlX + u * u * f.stemBotX;
+        const y = inv * inv * startY + 2 * inv * u * ctrlY + u * u * f.stemBotY;
+        const dx = 2 * inv * (ctrlX - startX) + 2 * u * (f.stemBotX - ctrlX);
+        const dy = 2 * inv * (ctrlY - startY) + 2 * u * (f.stemBotY - ctrlY);
+        const ang = Math.atan2(dy, dx);
+
+        g.save();
+        g.translate(x, y);
+        g.rotate(ang);
+        g.fillText(word, 0, 0);
+        g.restore();
+      }
+      g.restore();
+    }
+
+    function drawRose3DLayers(g, f, sway, time, word) {
+      const pulse = 1 + Math.sin(time * 2.1 + f.phase) * 0.045;
+      const cx = f.x + sway * 0.35;
+      const cy = f.y;
+
+      const layers = [
+        { count: 7, dist: 58, w: 68, h: 92,  font: 8.5, rot: 0.0,  c0: '#fca5a5', c1: '#dc2626', c2: '#450a0a', txt: '#fff1f2' },
+        { count: 6, dist: 42, w: 54, h: 72,  font: 7.8, rot: 0.5,  c0: '#fb7185', c1: '#e11d48', c2: '#4c0519', txt: '#ffe4e6' },
+        { count: 5, dist: 24, w: 38, h: 50,  font: 7.0, rot: 1.0,  c0: '#fda4af', c1: '#be123c', c2: '#2e0512', txt: '#ffffff' }
+      ];
+
+      layers.forEach((L, idx) => {
+        const layerScale = f.scale * (pulse + (idx - 1) * 0.025);
+        for (let i = 0; i < L.count; i++) {
+          const a = (i / L.count) * Math.PI * 2 + L.rot + Math.sin(time * 0.9 + i) * 0.03;
+          const px = cx + Math.cos(a) * L.dist * layerScale;
+          const py = cy + Math.sin(a) * L.dist * layerScale;
+
+          fillClippedName(
+            g,
+            (ctx2) => {
+              ctx2.beginPath();
+              ctx2.ellipse(px, py, L.w * 0.55 * layerScale, L.h * 0.45 * layerScale, a + Math.PI / 2, 0, Math.PI * 2);
+            },
+            { cx: px, cy: py, w: L.w * layerScale, h: L.h * layerScale },
+            {
+              word,
+              fontSize: L.font,
+              color: L.txt,
+              angle: a + Math.PI / 2,
+              alpha: 0.92,
+              bgGrad: (ctx2) => {
+                const gr = ctx2.createRadialGradient(px - 10, py - 12, 4, px, py, L.w * layerScale);
+                gr.addColorStop(0, L.c0);
+                gr.addColorStop(0.55, L.c1);
+                gr.addColorStop(1, L.c2);
+                return gr;
+              }
+            }
+          );
+        }
+      });
+    }
+
+    function drawTulip3DLayers(g, f, sway, time, word) {
+      const pulse = 1 + Math.sin(time * 2.0 + f.phase) * 0.04;
+      const cx = f.x + sway * 0.35;
+      const cy = f.y;
+
+      const petals = [
+        { ox: -52, oy: 10, rot: -0.35, rx: 46, ry: 98,  c0: '#fbcfe8', c1: '#db2777', c2: '#500724', font: 8.2 },
+        { ox:  52, oy: 10, rot:  0.35, rx: 46, ry: 98,  c0: '#f9a8d4', c1: '#be185d', c2: '#500724', font: 8.2 },
+        { ox:   0, oy: 16, rot:  0.00, rx: 56, ry: 108, c0: '#fdf2f8', c1: '#f472b6', c2: '#831843', font: 8.6 }
+      ];
+
+      for (const p of petals) {
+        const px = cx + p.ox * f.scale * pulse;
+        const py = cy + p.oy * f.scale * pulse;
+
+        fillClippedName(
+          g,
+          (ctx2) => {
+            ctx2.beginPath();
+            ctx2.ellipse(px, py - 14 * f.scale, p.rx * f.scale * pulse, p.ry * 0.62 * f.scale * pulse, p.rot, 0, Math.PI * 2);
+          },
+          { cx: px, cy: py - 14 * f.scale, w: p.rx * 2.2 * f.scale, h: p.ry * 1.3 * f.scale },
+          {
+            word,
+            fontSize: p.font,
+            color: '#fff1f2',
+            angle: p.rot + Math.PI / 2,
+            alpha: 0.94,
+            bgGrad: (ctx2) => {
+              const gr = ctx2.createLinearGradient(px, py - p.ry * f.scale, px, py + p.ry * f.scale);
+              gr.addColorStop(0, p.c0);
+              gr.addColorStop(0.55, p.c1);
+              gr.addColorStop(1, p.c2);
+              return gr;
+            }
+          }
+        );
+      }
+    }
+
+    function drawSunflower3DLayers(g, f, sway, time, word) {
+      const pulse = 1 + Math.sin(time * 1.9 + f.phase) * 0.04;
+      const cx = f.x + sway * 0.35;
+      const cy = f.y;
+
+      const rays = 20;
+      for (let i = 0; i < rays; i++) {
+        const a = (i / rays) * Math.PI * 2 + Math.sin(time * 0.8 + i) * 0.02;
+        const dist = (i % 2 === 0 ? 84 : 74) * f.scale * pulse;
+        const px = cx + Math.cos(a) * dist;
+        const py = cy + Math.sin(a) * dist;
+
+        fillClippedName(
+          g,
+          (ctx2) => {
+            ctx2.beginPath();
+            ctx2.ellipse(px, py, 44 * f.scale, 18 * f.scale, a, 0, Math.PI * 2);
+          },
+          { cx: px, cy: py, w: 92 * f.scale, h: 42 * f.scale },
+          {
+            word,
+            fontSize: 7.4,
+            color: '#fefce8',
+            angle: a,
+            alpha: 0.94,
+            bgGrad: (ctx2) => {
+              const gr = ctx2.createLinearGradient(cx, cy, px, py);
+              gr.addColorStop(0, '#b45309');
+              gr.addColorStop(0.55, '#facc15');
+              gr.addColorStop(1, '#fef08a');
+              return gr;
+            }
+          }
+        );
+      }
+
+      // 3D seed disc made of HIMAWARI
+      fillClippedName(
+        g,
+        (ctx2) => {
+          ctx2.beginPath();
+          ctx2.arc(cx, cy, 56 * f.scale * pulse, 0, Math.PI * 2);
+        },
+        { cx, cy, w: 120 * f.scale, h: 120 * f.scale },
+        {
+          word,
+          fontSize: 7.6,
+          color: '#fde047',
+          angle: time * 0.15,
+          alpha: 0.95,
+          bgGrad: (ctx2) => {
+            const gr = ctx2.createRadialGradient(cx - 16, cy - 16, 6, cx, cy, 62 * f.scale);
+            gr.addColorStop(0, '#92400e');
+            gr.addColorStop(0.65, '#451a03');
+            gr.addColorStop(1, '#1c0a00');
+            return gr;
+          }
+        }
+      );
+    }
+
+    function drawBrownBouquetWrap(g, word) {
+      // Back paper fold
+      fillClippedName(
+        g,
+        (ctx2) => {
+          ctx2.beginPath();
+          ctx2.moveTo(465, 585);
+          ctx2.lineTo(1135, 585);
+          ctx2.lineTo(915, 975);
+          ctx2.lineTo(685, 975);
+          ctx2.closePath();
+        },
+        { cx: 800, cy: 780, w: 680, h: 420 },
+        {
+          word,
+          fontSize: 10.5,
+          color: '#fde68a',
+          angle: 0,
+          alpha: 0.85,
+          bgGrad: (ctx2) => {
+            const gr = ctx2.createLinearGradient(465, 585, 1135, 975);
+            gr.addColorStop(0, '#5c3419');
+            gr.addColorStop(0.5, '#7c4a27');
+            gr.addColorStop(1, '#3b1f0e');
+            return gr;
+          }
+        }
+      );
+
+      // Front sculpted brown cone wrap
+      fillClippedName(
+        g,
+        (ctx2) => {
+          ctx2.beginPath();
+          ctx2.moveTo(510, 640);
+          ctx2.quadraticCurveTo(800, 745, 1090, 640);
+          ctx2.lineTo(905, 995);
+          ctx2.quadraticCurveTo(800, 1020, 695, 995);
+          ctx2.closePath();
+        },
+        { cx: 800, cy: 825, w: 600, h: 380 },
+        {
+          word,
+          fontSize: 11.5,
+          color: '#fef3c7',
+          angle: -0.04,
+          alpha: 0.94,
+          bgGrad: (ctx2) => {
+            const gr = ctx2.createLinearGradient(510, 640, 1090, 995);
+            gr.addColorStop(0, '#9a5b32');
+            gr.addColorStop(0.5, '#783f1d');
+            gr.addColorStop(1, '#451a03');
+            return gr;
+          }
+        }
+      );
+    }
+
+    function renderWorld(time) {
+      wctx.clearRect(0, 0, WORLD_W, WORLD_H);
+      const word = (activeName || 'HIMAWARI').trim().toUpperCase();
+
+      // 1. Back of bouquet wrap + complete stems with tiny HIMAWARI text
+      drawBrownBouquetWrap(wctx, word);
+
+      for (const f of FLOWERS) {
+        const sway = Math.sin(time * 1.4 + f.phase) * 10;
+        drawCompleteStem(wctx, f, sway, word);
+      }
+
+      // Re-draw front fold highlight over stems inside the wrap
+      wctx.save();
+      wctx.strokeStyle = 'rgba(253, 230, 138, 0.25)';
+      wctx.lineWidth = 3;
+      wctx.beginPath();
+      wctx.moveTo(510, 640);
+      wctx.quadraticCurveTo(800, 745, 1090, 640);
+      wctx.stroke();
+      wctx.restore();
+
+      // 2. All 6 flowers with 3D-shaded layers made of HIMAWARI
+      for (const f of FLOWERS) {
+        const sway = Math.sin(time * 1.4 + f.phase) * 10;
+        if (f.type === 'rose') drawRose3DLayers(wctx, f, sway, time, word);
+        else if (f.type === 'tulip') drawTulip3DLayers(wctx, f, sway, time, word);
+        else drawSunflower3DLayers(wctx, f, sway, time, word);
+      }
+    }
+
+    // Auto camera: full bouquet -> zoom in -> left -> right -> up -> down -> zoom out
+    function getCamera(time) {
+      const cycle = 30;
+      const p = (time % cycle) / cycle;
+      const baseScale = Math.min(W / WORLD_W, H / WORLD_H) * 0.96;
+
+      let zoom = 1.0, cx = WORLD_W / 2, cy = WORLD_H / 2 + 20;
+
+      if (p < 0.14) {
+        zoom = 1.0;
+      } else if (p < 0.28) {
+        const e = easeInOut((p - 0.14) / 0.14);
+        zoom = 1.0 + e * 2.1;
+        cx = WORLD_W / 2 - 460 * e;
+        cy = WORLD_H / 2 - 190 * e;
+      } else if (p < 0.46) {
+        const e = easeInOut((p - 0.28) / 0.18);
+        zoom = 3.1;
+        cx = (WORLD_W / 2 - 460) + 920 * e;
+        cy = WORLD_H / 2 - 190;
+      } else if (p < 0.62) {
+        const e = easeInOut((p - 0.46) / 0.16);
+        zoom = 3.0;
+        cx = WORLD_W / 2;
+        cy = WORLD_H / 2 - 240;
+      } else if (p < 0.78) {
+        const e = easeInOut((p - 0.62) / 0.16);
+        zoom = 2.8;
+        cx = WORLD_W / 2;
+        cy = WORLD_H / 2 + 260;
+      } else {
+        const e = easeInOut((p - 0.78) / 0.22);
+        zoom = 2.8 - 1.8 * e;
+        cx = WORLD_W / 2;
+        cy = WORLD_H / 2 + 20;
+      }
+
+      return { scale: baseScale * zoom, cx, cy };
+    }
+
+    let last = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (isPlaying) t += dt;
+
+      renderWorld(t);
+
+      ctx.fillStyle = '#050508';
+      ctx.fillRect(0, 0, W, H);
+
+      const { scale, cx, cy } = getCamera(t);
+      ctx.save();
+      ctx.translate(W / 2, H / 2);
+      ctx.scale(scale, scale);
+      ctx.translate(-cx, -cy);
+      ctx.drawImage(worldCanvas, 0, 0);
+      ctx.restore();
+
+      requestAnimationFrame(loop);
+    }
+
+    let recorder = null;
+    let chunks = [];
+    recBtn.addEventListener('click', () => {
+      if (recorder && recorder.state === 'recording') {
+        recorder.stop();
+        recBtn.textContent = 'Record Video';
+        recBtn.classList.remove('rec');
+        return;
+      }
+      const stream = canvas.captureStream(30);
+      const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+        ? 'video/webm;codecs=vp8'
+        : 'video/webm';
+      chunks = [];
+      recorder = new MediaRecorder(stream, { mimeType: mime });
+      recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: 'video/webm' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'himawari-bouquet.webm';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      };
+      recorder.start(250);
+      recBtn.textContent = 'Stop & Save';
+      recBtn.classList.add('rec');
+    });
+
+    applyBtn.addEventListener('click', () => {
+      activeName = (nameInput.value || 'HIMAWARI').trim().toUpperCase();
+    });
+    toggleBtn.addEventListener('click', () => {
+      isPlaying = !isPlaying;
+      toggleBtn.textContent = isPlaying ? 'Pause' : 'Play';
+    });
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
